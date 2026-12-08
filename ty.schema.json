@@ -2019,6 +2019,16 @@
             }
           ]
         },
+        "untyped-call": {
+          "title": "detects calls to functions, methods, or constructors without type annotations",
+          "description": "## What it does\n\nDetects explicit calls to functions, methods, or constructors that have no type annotations.\n\n## Why is this bad?\n\nCalling an unannotated function can introduce `Unknown` types and bypass type checking of\narguments and return values. Enabling this rule helps enforce stricter type safety across\nfunction boundaries, similar to mypy's `disallow_untyped_calls` (`no-untyped-call`) option.\n\nUnlike mypy, this rule flags untyped calls uniformly regardless of whether the caller is\nannotated, and only checks explicit call expressions (not implicit dunder calls or decorators).\nCalls to values explicitly annotated as `Any` are allowed.\n\n## Examples\n\n```py\ndef untyped(x):\n    return x\n\n\n# error: [untyped-call]\nuntyped(1)\n```\n\nAdd type annotations to the callee's parameters or return type to resolve the diagnostic:\n\n```py\ndef typed(x: int) -> int:\n    return x\n\n\ntyped(1)\n```\n\n## Default level\n\nThis rule is disabled by default. It is intended for users who want stricter type-checking\nguarantees similar to mypy's `disallow_untyped_calls`.",
+          "default": "ignore",
+          "oneOf": [
+            {
+              "$ref": "#/definitions/Level"
+            }
+          ]
+        },
         "unused-awaitable": {
           "title": "detects awaitable objects that are used as expression statements without being awaited",
           "description": "## What it does\n\nChecks for coroutines that are used as expression statements without being awaited.\n\n## Why is this bad?\n\nCalling an `async def` function returns a coroutine object. If the coroutine is never awaited, the\nbody of the async function will never execute, which is almost always a bug. Python emits a\n`RuntimeWarning: coroutine was never awaited` at runtime in this case.\n\n## Examples\n\n```python\nasync def fetch_data() -> str:\n    return \"data\"\n\n\nasync def main() -> None:\n    # Warning: coroutine is not awaited\n    fetch_data()  # error\n    await fetch_data()  # OK\n```",

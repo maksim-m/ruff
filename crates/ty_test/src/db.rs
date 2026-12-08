@@ -394,6 +394,7 @@ fn mdtest_rule_selection(rules: Option<&Rules>, required_rule: Option<&str>) -> 
         "unsound-return",
         "unsound-yield",
         "redundant-condition-strict",
+        "untyped-call",
     ];
 
     let registry = mdtest_lint_registry();

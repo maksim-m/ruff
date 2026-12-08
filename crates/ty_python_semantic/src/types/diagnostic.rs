@@ -86,6 +86,7 @@ pub(crate) fn register_lints(registry: &mut LintRegistryBuilder) {
     registry.register_lint(&DEPRECATED);
     registry.register_lint(&DIVISION_BY_ZERO);
     registry.register_lint(&DYNAMIC_FUNCTION_DECORATOR_RETURN);
+    registry.register_lint(&UNTYPED_CALL);
     registry.register_lint(&DUPLICATE_BASE);
     registry.register_lint(&DUPLICATE_KW_ONLY);
     registry.register_lint(&INVALID_DATACLASS_FIELD_ORDER);
@@ -551,6 +552,15 @@ declare_lint! {
     pub(crate) static DYNAMIC_FUNCTION_DECORATOR_RETURN = {
         summary: "detects decorators that replace a function with a dynamic type such as `Any`",
         status: LintStatus::stable("0.0.73"),
+        default_level: Level::Ignore,
+    }
+}
+
+declare_lint! {
+    #[doc = include_str!("../../resources/lint_docs/untyped-call.md")]
+    pub(crate) static UNTYPED_CALL = {
+        summary: "detects calls to functions, methods, or constructors without type annotations",
+        status: LintStatus::preview("0.0.76"),
         default_level: Level::Ignore,
     }
 }
@@ -3009,6 +3019,51 @@ pub(super) fn report_bad_dunder_delattr_call(
             `def __delattr__(self, name: str, /) -> None`",
         );
     }
+}
+
+#[derive(Clone, Copy)]
+pub(super) enum UntypedCalleeKind<'db> {
+    Function,
+    Method,
+    Constructor(ClassType<'db>),
+    CallableInstance(ClassType<'db>),
+}
+
+pub(super) fn report_untyped_call<'db>(
+    context: &InferContext<'db, '_>,
+    call_expression: &ast::ExprCall,
+    untyped_function: FunctionType<'db>,
+    kind: UntypedCalleeKind<'db>,
+) {
+    let Some(builder) = context.report_lint(&UNTYPED_CALL, call_expression) else {
+        return;
+    };
+
+    let db = context.db();
+    let name = untyped_function.name(db);
+    let mut diagnostic = match kind {
+        UntypedCalleeKind::Function => {
+            builder.into_diagnostic(format_args!("Call to untyped function `{name}`"))
+        }
+        UntypedCalleeKind::Method => {
+            builder.into_diagnostic(format_args!("Call to untyped method `{name}`"))
+        }
+        UntypedCalleeKind::Constructor(class) => builder.into_diagnostic(format_args!(
+            "Call to untyped constructor `{}.{name}`",
+            class.name(db),
+        )),
+        UntypedCalleeKind::CallableInstance(class) => builder.into_diagnostic(format_args!(
+            "Call to untyped method `{}.{name}`",
+            class.name(db),
+        )),
+    };
+
+    let definition = untyped_function.definition(db);
+    let definition_module = parsed_module(db, definition.python_file(db)).load(db);
+    let span = definition.focus_range(db, &definition_module);
+    diagnostic.annotate(Annotation::secondary(span.into()).message(format_args!(
+        "`{name}` defined here without type annotations"
+    )));
 }
 
 pub(super) fn report_dynamic_function_decorator_return<'db>(

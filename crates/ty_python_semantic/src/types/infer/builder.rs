@@ -76,8 +76,9 @@ use crate::types::diagnostic::{
     MISMATCHED_NEWTYPE_NAME, MISMATCHED_SENTINEL_NAME, MISMATCHED_TYPE_ALIAS_NAME,
     MISSING_ATTRIBUTE, MISSING_UNION_ATTRIBUTE, NOT_CALLABLE, POSSIBLY_MISSING_IMPLICIT_CALL,
     POSSIBLY_MISSING_SUBMODULE, UNRESOLVED_GLOBAL, UNRESOLVED_REFERENCE, UNSOUND_ASSIGNMENT,
-    UNSOUND_YIELD, UNSUPPORTED_OPERATOR, YieldKind, add_mismatched_name_fix,
-    autofix_with_notimplementederror, hint_if_stdlib_attribute_exists_on_other_versions,
+    UNSOUND_YIELD, UNSUPPORTED_OPERATOR, UNTYPED_CALL, UntypedCalleeKind, YieldKind,
+    add_mismatched_name_fix, autofix_with_notimplementederror,
+    hint_if_stdlib_attribute_exists_on_other_versions,
     report_attempted_instantiation_of_abstract_class, report_attempted_protocol_instantiation,
     report_bad_dunder_delattr_call, report_bad_dunder_delete_call, report_call_to_abstract_method,
     report_cannot_pop_required_field_on_typed_dict, report_dynamic_function_decorator_return,
@@ -91,7 +92,7 @@ use crate::types::diagnostic::{
     report_possibly_missing_attribute, report_possibly_unresolved_reference,
     report_too_many_positional_patterns_for_class_pattern, report_undefined_reveal,
     report_unsound_assignment, report_unsound_yield, report_unsupported_augmented_assignment,
-    report_unsupported_comparison,
+    report_unsupported_comparison, report_untyped_call,
 };
 use crate::types::dict::dict_literal_key_value_types;
 use crate::types::display::scope_name_components;
@@ -10583,6 +10584,87 @@ impl<'db, 'ast> TypeInferenceBuilder<'db, 'ast> {
             call_expression,
             &bindings,
         );
+
+        if self.context.is_lint_enabled(&UNTYPED_CALL) {
+            fn find_untyped_constructor<'db>(
+                db: &'db dyn Db,
+                env: &ProgramEnvironment<'db>,
+                class_ty: ClassType<'db>,
+            ) -> Option<(FunctionType<'db>, UntypedCalleeKind<'db>)> {
+                // Prefer a class-defined `__init__` over `__new__`, matching mypy and constructor
+                // binding. Looking up with `MRO_NO_OBJECT_FALLBACK` skips inherited
+                // `object.__init__` / `object.__new__`.
+                let lookup = |dunder: &'static str| {
+                    class_ty
+                        .class_member(db, env, dunder, MemberLookupPolicy::MRO_NO_OBJECT_FALLBACK)
+                        .place
+                        .ignore_possibly_undefined()
+                        .and_then(Type::as_function_literal)
+                };
+
+                if let Some(init) = lookup("__init__") {
+                    return init
+                        .is_untyped(db)
+                        .then_some((init, UntypedCalleeKind::Constructor(class_ty)));
+                }
+
+                // Only consult `__new__` when `__init__` is the inherited `object.__init__`.
+                lookup("__new__")
+                    .filter(|function| function.is_untyped(db))
+                    .map(|function| (function, UntypedCalleeKind::Constructor(class_ty)))
+            }
+
+            fn find_untyped_callee<'db>(
+                db: &'db dyn Db,
+                env: &ProgramEnvironment<'db>,
+                ty: Type<'db>,
+            ) -> Option<(FunctionType<'db>, UntypedCalleeKind<'db>)> {
+                match ty {
+                    Type::FunctionLiteral(function) => function
+                        .is_untyped(db)
+                        .then_some((function, UntypedCalleeKind::Function)),
+                    Type::BoundMethod(bound_method) => bound_method
+                        .function(db)
+                        .filter(|function| function.is_untyped(db))
+                        .map(|function| (function, UntypedCalleeKind::Method)),
+                    Type::ClassLiteral(class) => {
+                        find_untyped_constructor(db, env, ClassType::NonGeneric(class))
+                    }
+                    Type::GenericAlias(generic) => {
+                        find_untyped_constructor(db, env, ClassType::Generic(generic))
+                    }
+                    Type::SubclassOf(subclass) => subclass
+                        .subclass_of()
+                        .into_class(db, env)
+                        .and_then(|class_ty| find_untyped_constructor(db, env, class_ty)),
+                    Type::NominalInstance(instance) => {
+                        let class_ty = instance.class(db, env);
+                        class_ty
+                            .class_member(db, env, "__call__", MemberLookupPolicy::default())
+                            .place
+                            .ignore_possibly_undefined()
+                            .and_then(Type::as_function_literal)
+                            .filter(|function| function.is_untyped(db))
+                            .map(|function| {
+                                (function, UntypedCalleeKind::CallableInstance(class_ty))
+                            })
+                    }
+                    Type::Union(union) => union
+                        .elements(db)
+                        .iter()
+                        .find_map(|&elem| find_untyped_callee(db, env, elem)),
+                    Type::Intersection(intersection) => intersection
+                        .positive(db)
+                        .iter()
+                        .find_map(|&elem| find_untyped_callee(db, env, elem)),
+                    _ => None,
+                }
+            }
+
+            if let Some((untyped_function, kind)) = find_untyped_callee(db, env, callable_type) {
+                report_untyped_call(&self.context, call_expression, untyped_function, kind);
+            }
+        }
 
         // We ignore type context from the value parameter when inferring the value expression of
         // calls to `cast` or `assert_never`, as the declared parameter type can unintentionally

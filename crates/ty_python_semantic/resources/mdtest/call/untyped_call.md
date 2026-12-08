@@ -1,0 +1,242 @@
+# Untyped calls (`untyped-call`)
+
+## Ignored when disabled
+
+When `untyped-call` is set to `"ignore"`, calling an untyped function does not emit a diagnostic.
+
+```toml
+[environment]
+python-version = "3.12"
+
+[rules]
+untyped-call = "ignore"
+```
+
+```py
+def untyped(x):
+    return x
+
+untyped(1)
+```
+
+## Untyped functions and caller contexts
+
+Untyped calls are flagged in module scope, typed functions, and untyped functions alike.
+Calls to `Any` or functions explicitly annotated with `Any` are allowed.
+
+```toml
+[environment]
+python-version = "3.12"
+
+[rules]
+untyped-call = "error"
+```
+
+```py
+from typing import Any
+
+def untyped_with_arg(x):
+    return x
+
+def untyped_no_args():
+    return 1
+
+def typed_param(x: int):
+    return x
+
+def typed_return_annotated() -> int:
+    return 1
+
+def typed_any(x: Any) -> Any:
+    return x
+
+untyped_with_arg(1)  # error: [untyped-call] "Call to untyped function `untyped_with_arg`"
+untyped_no_args()  # error: [untyped-call] "Call to untyped function `untyped_no_args`"
+typed_param(1)
+typed_return_annotated()
+typed_any(1)
+
+def call_from_typed(dynamic: Any) -> None:
+    untyped_with_arg(1)  # error: [untyped-call] "Call to untyped function `untyped_with_arg`"
+    dynamic(1)
+
+def call_from_untyped():
+    untyped_with_arg(1)  # error: [untyped-call] "Call to untyped function `untyped_with_arg`"
+```
+
+## Untyped methods, constructors, and callable instances
+
+```toml
+[environment]
+python-version = "3.12"
+
+[rules]
+untyped-call = "error"
+```
+
+```py
+class UntypedInit:
+    def __init__(self, x):
+        self.x = x
+
+    def untyped_method(self, y):
+        return y
+
+    def typed_method(self, y: int) -> int:
+        return y
+
+    @staticmethod
+    def untyped_static(x):
+        return x
+
+    @staticmethod
+    def typed_static(x: int) -> int:
+        return x
+
+    @classmethod
+    def untyped_classmethod(cls, x):
+        return x
+
+    @classmethod
+    def typed_classmethod(cls, x: int) -> int:
+        return x
+
+class TypedInit:
+    def __init__(self, x: int) -> None:
+        self.x = x
+
+class NoInit:
+    pass
+
+class UntypedCallable:
+    def __call__(self, x):
+        return x
+
+class TypedCallable:
+    def __call__(self, x: int) -> int:
+        return x
+
+u = UntypedInit(1)  # error: [untyped-call] "Call to untyped constructor `UntypedInit.__init__`"
+u.untyped_method(2)  # error: [untyped-call] "Call to untyped method `untyped_method`"
+u.typed_method(2)
+UntypedInit.untyped_static(1)  # error: [untyped-call] "Call to untyped function `untyped_static`"
+UntypedInit.typed_static(1)
+UntypedInit.untyped_classmethod(1)  # error: [untyped-call] "Call to untyped method `untyped_classmethod`"
+UntypedInit.typed_classmethod(1)
+
+def instantiate_subclass(cls: type[UntypedInit]) -> UntypedInit:
+    return cls(1)  # error: [untyped-call] "Call to untyped constructor `UntypedInit.__init__`"
+
+t = TypedInit(1)
+n = NoInit()
+
+uc = UntypedCallable()
+uc(1)  # error: [untyped-call] "Call to untyped method `UntypedCallable.__call__`"
+
+tc = TypedCallable()
+tc(1)
+```
+
+## Constructor `__init__` vs `__new__`
+
+When a class defines its own `__init__`, that method alone decides whether construction is typed,
+even if `__new__` is untyped. `__new__` is consulted only when `__init__` is the inherited
+`object.__init__`.
+
+```toml
+[environment]
+python-version = "3.12"
+
+[rules]
+untyped-call = "error"
+```
+
+```py
+class WeirdNew:
+    def __new__(cls, x):
+        return object.__new__(cls)
+
+    def __init__(self, x: int) -> None:
+        self.x = x
+
+class OnlyNew:
+    def __new__(cls, x):
+        return object.__new__(cls)
+
+class TypedNewUntypedInit:
+    def __new__(cls, x: int):
+        return object.__new__(cls)
+
+    def __init__(self, x):
+        self.x = x
+
+class BothTyped:
+    def __new__(cls, x: int):
+        return object.__new__(cls)
+
+    def __init__(self, x: int) -> None:
+        self.x = x
+
+WeirdNew(1)
+OnlyNew(1)  # error: [untyped-call] "Call to untyped constructor `OnlyNew.__new__`"
+TypedNewUntypedInit(1)  # error: [untyped-call] "Call to untyped constructor `TypedNewUntypedInit.__init__`"
+BothTyped(1)
+```
+
+## Overloads and unions
+
+```toml
+[environment]
+python-version = "3.12"
+
+[rules]
+untyped-call = "error"
+```
+
+```py
+from typing import overload
+
+@overload
+def overloaded(x: int) -> int: ...
+@overload
+def overloaded(x: str) -> str: ...
+def overloaded(x):
+    return x
+
+overloaded(1)
+
+def untyped(x):
+    return x
+
+def typed(x: int) -> int:
+    return x
+
+def call_union(flag: bool) -> None:
+    fn = untyped if flag else typed
+    fn(1)  # error: [untyped-call] "Call to untyped function `untyped`"
+```
+
+## Cross-module untyped calls
+
+```toml
+[environment]
+python-version = "3.12"
+
+[rules]
+untyped-call = "error"
+```
+
+`other.py`:
+
+```py
+def untyped_remote(x):
+    return x
+```
+
+`main.py`:
+
+```py
+from other import untyped_remote
+
+untyped_remote(1)  # error: [untyped-call] "Call to untyped function `untyped_remote`"
+```

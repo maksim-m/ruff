@@ -1785,6 +1785,18 @@ impl<'db> FunctionType<'db> {
             .any(|overload| overload.has_explicit_return_annotation(db))
     }
 
+    /// Returns `true` if this function has no explicit parameter or return type annotations.
+    pub(crate) fn is_untyped(self, db: &'db dyn Db) -> bool {
+        if self.has_explicit_return_annotation(db) {
+            return false;
+        }
+        self.signature(db).iter().all(|sig| {
+            sig.parameters()
+                .iter()
+                .all(|param| param.inferred_annotation)
+        })
+    }
+
     /// Returns all of the overload signatures and the implementation definition, if any, of this
     /// function. The overload signatures will be in source order.
     pub(crate) fn overloads_and_implementation(
