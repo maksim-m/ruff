@@ -288,6 +288,55 @@ def call_zero_arg_untyped_lambda() -> None:
 
 def call_callable_parameter(fn: Callable[..., Any]) -> None:
     fn(1)
+
+class LambdaMethod:
+    meth = lambda self, x: x
+
+LambdaMethod().meth(1)  # error: [untyped-call] "Call to untyped function"
+
+class TypedLambdaMethod:
+    meth: Callable[[object, int], int] = lambda self, x: x
+
+TypedLambdaMethod().meth(object(), 1)
+
+def ret_only(self, x) -> int:
+    return x
+
+class ReturnOnlyMethod:
+    meth = ret_only
+
+ReturnOnlyMethod().meth(1)
+```
+
+## Decorators
+
+Applying a bare decorator does not check that decorator. The call in `@decorator()` is an
+explicit call, so an untyped factory is reported. The dynamic decorator-return rule is ignored
+here because an untyped factory's return type is `Unknown`.
+
+```toml
+[environment]
+python-version = "3.12"
+
+[rules]
+untyped-call = "error"
+dynamic-function-decorator-return = "ignore"
+```
+
+```py
+def untyped(fn):
+    return fn
+
+def factory():
+    return untyped
+
+@untyped
+def decorated(x):
+    return x
+
+@factory()  # error: [untyped-call] "Call to untyped function `factory`"
+def decorated_by_factory(x):
+    return x
 ```
 
 ## Out of scope

@@ -10664,10 +10664,21 @@ impl<'db, 'ast> TypeInferenceBuilder<'db, 'ast> {
                     Type::FunctionLiteral(function) => function
                         .is_untyped(db)
                         .then_some((Some(function), UntypedCalleeKind::Function)),
-                    Type::BoundMethod(bound_method) => bound_method
-                        .function(db)
-                        .filter(|function| function.is_untyped(db))
-                        .map(|function| (Some(function), UntypedCalleeKind::Method)),
+                    Type::BoundMethod(bound_method) => {
+                        let func = bound_method.func(db);
+                        if let Some(function) = func
+                            .as_function_literal()
+                            .filter(|function| function.is_untyped(db))
+                        {
+                            Some((Some(function), UntypedCalleeKind::Method))
+                        } else if let Type::Callable(callable) = func {
+                            // A lambda assigned as a method is bound as a callable, not a
+                            // function definition. `function()` is `None` in that case.
+                            function_like_untyped_callee(db, callable)
+                        } else {
+                            None
+                        }
+                    }
                     Type::Callable(callable) => function_like_untyped_callee(db, callable),
                     Type::ClassLiteral(class) => {
                         find_untyped_constructor(db, env, ClassType::NonGeneric(class))
