@@ -50,7 +50,8 @@ def typed_return_annotated() -> int:
 def typed_any(x: Any) -> Any:
     return x
 
-untyped_with_arg(1)  # error: [untyped-call] "Call to untyped function `untyped_with_arg`"
+# snapshot: untyped-call
+untyped_with_arg(1)
 untyped_no_args()  # error: [untyped-call] "Call to untyped function `untyped_no_args`"
 typed_param(1)
 typed_return_annotated()
@@ -62,6 +63,19 @@ def call_from_typed(dynamic: Any) -> None:
 
 def call_from_untyped():
     untyped_with_arg(1)  # error: [untyped-call] "Call to untyped function `untyped_with_arg`"
+```
+
+```snapshot
+error[untyped-call]: Call to untyped function `untyped_with_arg`
+  --> src/mdtest_snippet.py:19:1
+   |
+19 | untyped_with_arg(1)
+   | ^^^^^^^^^^^^^^^^^^^
+   |
+  ::: src/mdtest_snippet.py:3:5
+   |
+ 3 | def untyped_with_arg(x):
+   |     ---------------- `untyped_with_arg` defined here without type annotations
 ```
 
 ## Untyped methods, constructors, and callable instances

@@ -560,7 +560,7 @@ declare_lint! {
     #[doc = include_str!("../../resources/lint_docs/untyped-call.md")]
     pub(crate) static UNTYPED_CALL = {
         summary: "detects calls to functions, methods, or constructors without type annotations",
-        status: LintStatus::preview("0.0.76"),
+        status: LintStatus::preview("1.4.0"),
         default_level: Level::Ignore,
     }
 }
