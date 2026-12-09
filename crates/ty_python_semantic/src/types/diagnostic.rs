@@ -86,7 +86,6 @@ pub(crate) fn register_lints(registry: &mut LintRegistryBuilder) {
     registry.register_lint(&DEPRECATED);
     registry.register_lint(&DIVISION_BY_ZERO);
     registry.register_lint(&DYNAMIC_FUNCTION_DECORATOR_RETURN);
-    registry.register_lint(&UNTYPED_CALL);
     registry.register_lint(&DUPLICATE_BASE);
     registry.register_lint(&DUPLICATE_KW_ONLY);
     registry.register_lint(&INVALID_DATACLASS_FIELD_ORDER);
@@ -219,6 +218,7 @@ pub(crate) fn register_lints(registry: &mut LintRegistryBuilder) {
     registry.register_lint(&UNSUPPORTED_BASE);
     registry.register_lint(&UNSUPPORTED_DYNAMIC_BASE);
     registry.register_lint(&UNSUPPORTED_OPERATOR);
+    registry.register_lint(&UNTYPED_CALL);
     registry.register_lint(&UNUSED_AWAITABLE);
     registry.register_lint(&ZERO_STEPSIZE_IN_SLICE);
     registry.register_lint(&STATIC_ASSERT_ERROR);
@@ -552,15 +552,6 @@ declare_lint! {
     pub(crate) static DYNAMIC_FUNCTION_DECORATOR_RETURN = {
         summary: "detects decorators that replace a function with a dynamic type such as `Any`",
         status: LintStatus::stable("0.0.73"),
-        default_level: Level::Ignore,
-    }
-}
-
-declare_lint! {
-    #[doc = include_str!("../../resources/lint_docs/untyped-call.md")]
-    pub(crate) static UNTYPED_CALL = {
-        summary: "detects calls to functions, methods, or constructors without type annotations",
-        status: LintStatus::preview("1.4.0"),
         default_level: Level::Ignore,
     }
 }
@@ -1453,6 +1444,15 @@ declare_lint! {
         summary: "detects binary, unary, or comparison expressions where the operands don't support the operator",
         status: LintStatus::stable("0.0.1-alpha.1"),
         default_level: Level::Error,
+    }
+}
+
+declare_lint! {
+    #[doc = include_str!("../../resources/lint_docs/untyped-call.md")]
+    pub(crate) static UNTYPED_CALL = {
+        summary: "detects calls to functions, methods, or constructors without type annotations",
+        status: LintStatus::preview("1.4.0"),
+        default_level: Level::Ignore,
     }
 }
 
