@@ -10618,21 +10618,41 @@ impl<'db, 'ast> TypeInferenceBuilder<'db, 'ast> {
                     .map(|function| (Some(function), UntypedCalleeKind::Constructor(class_ty)))
             }
 
-            /// Returns `true` for function-like callables whose parameters were never annotated,
-            /// such as lambdas without a contextual `Callable` type. A zero-parameter lambda is
-            /// untyped only when no callable type context supplied the signature.
-            fn is_untyped_function_like_callable<'db>(
+            /// A function-like callable is untyped when it is an unannotated lambda, or when it is
+            /// still a function definition with no parameter or return annotations.
+            ///
+            /// Storing a function on a class or in a list can erase its `FunctionLiteral` identity
+            /// and leave a function-like `Callable`. That callable still carries the original
+            /// definition, so return-only annotations are recovered from `FunctionType::is_untyped`
+            /// instead of from parameter annotations alone.
+            fn function_like_untyped_callee<'db>(
                 db: &'db dyn Db,
                 callable: CallableType<'db>,
-            ) -> bool {
-                callable.is_function_like(db)
-                    && callable.signatures(db).iter().all(|signature| {
-                        !signature.is_contextually_typed()
-                            && signature
-                                .parameters()
-                                .iter()
-                                .all(|parameter| parameter.inferred_annotation)
-                    })
+            ) -> Option<(Option<FunctionType<'db>>, UntypedCalleeKind<'db>)> {
+                if !callable.is_function_like(db) {
+                    return None;
+                }
+
+                for signature in callable.signatures(db) {
+                    let Some(definition) = signature.definition() else {
+                        continue;
+                    };
+                    return match binding_type(db, definition) {
+                        Type::FunctionLiteral(function) if function.is_untyped(db) => {
+                            Some((Some(function), UntypedCalleeKind::Function))
+                        }
+                        _ => None,
+                    };
+                }
+
+                let untyped_lambda = callable.signatures(db).iter().all(|signature| {
+                    !signature.is_contextually_typed()
+                        && signature
+                            .parameters()
+                            .iter()
+                            .all(|parameter| parameter.inferred_annotation)
+                });
+                untyped_lambda.then_some((None, UntypedCalleeKind::Anonymous))
             }
 
             fn find_untyped_callee<'db>(
@@ -10648,9 +10668,7 @@ impl<'db, 'ast> TypeInferenceBuilder<'db, 'ast> {
                         .function(db)
                         .filter(|function| function.is_untyped(db))
                         .map(|function| (Some(function), UntypedCalleeKind::Method)),
-                    Type::Callable(callable) if is_untyped_function_like_callable(db, callable) => {
-                        Some((None, UntypedCalleeKind::Anonymous))
-                    }
+                    Type::Callable(callable) => function_like_untyped_callee(db, callable),
                     Type::ClassLiteral(class) => {
                         find_untyped_constructor(db, env, ClassType::NonGeneric(class))
                     }

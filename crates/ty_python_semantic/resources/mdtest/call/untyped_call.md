@@ -319,6 +319,67 @@ class LambdaCall:
 LambdaCall()(1)  # ok: assigned `__call__` is not a function definition
 ```
 
+## Function identity lost through indirection
+
+Assigning a function to a class attribute or storing it in a list can erase its function-literal
+identity. A return annotation still makes that callable typed. A fully unannotated definition
+stays untyped, and the diagnostic names that definition.
+
+```toml
+[environment]
+python-version = "3.12"
+
+[rules]
+untyped-call = "error"
+```
+
+```py
+def ret_only(x) -> int:
+    return 1
+
+def fully_untyped(x):
+    return 1
+
+class Holder:
+    typed = ret_only
+    untyped = fully_untyped
+
+Holder.typed(1)
+# snapshot: untyped-call
+Holder.untyped(1)
+
+typed_values = [ret_only]
+untyped_values = [fully_untyped]
+typed_values[0](1)
+# snapshot: untyped-call
+untyped_values[0](1)
+```
+
+```snapshot
+error[untyped-call]: Call to untyped function `fully_untyped`
+  --> src/mdtest_snippet.py:13:1
+   |
+13 | Holder.untyped(1)
+   | ^^^^^^^^^^^^^^^^^
+   |
+  ::: src/mdtest_snippet.py:4:5
+   |
+ 4 | def fully_untyped(x):
+   |     ------------- `fully_untyped` defined here without type annotations
+
+
+error[untyped-call]: Call to untyped function `fully_untyped`
+  --> src/mdtest_snippet.py:19:1
+   |
+19 | untyped_values[0](1)
+   | ^^^^^^^^^^^^^^^^^^^^
+   |
+  ::: src/mdtest_snippet.py:4:5
+   |
+ 4 | def fully_untyped(x):
+   |     ------------- `fully_untyped` defined here without type annotations
+```
+
 ## Cross-module untyped calls
 
 ```toml
