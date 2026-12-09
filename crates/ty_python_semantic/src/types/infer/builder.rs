@@ -10590,7 +10590,7 @@ impl<'db, 'ast> TypeInferenceBuilder<'db, 'ast> {
                 db: &'db dyn Db,
                 env: &ProgramEnvironment<'db>,
                 class_ty: ClassType<'db>,
-            ) -> Option<(FunctionType<'db>, UntypedCalleeKind<'db>)> {
+            ) -> Option<(Option<FunctionType<'db>>, UntypedCalleeKind<'db>)> {
                 // Prefer a class-defined `__init__` over `__new__`, matching mypy and constructor
                 // binding. Looking up with `MRO_NO_OBJECT_FALLBACK` skips inherited
                 // `object.__init__` / `object.__new__`.
@@ -10605,28 +10605,46 @@ impl<'db, 'ast> TypeInferenceBuilder<'db, 'ast> {
                 if let Some(init) = lookup("__init__") {
                     return init
                         .is_untyped(db)
-                        .then_some((init, UntypedCalleeKind::Constructor(class_ty)));
+                        .then_some((Some(init), UntypedCalleeKind::Constructor(class_ty)));
                 }
 
                 // Only consult `__new__` when `__init__` is the inherited `object.__init__`.
                 lookup("__new__")
                     .filter(|function| function.is_untyped(db))
-                    .map(|function| (function, UntypedCalleeKind::Constructor(class_ty)))
+                    .map(|function| (Some(function), UntypedCalleeKind::Constructor(class_ty)))
+            }
+
+            /// Returns `true` for function-like callables whose parameters were never annotated,
+            /// such as lambdas without a contextual `Callable` type.
+            fn is_untyped_function_like_callable<'db>(
+                db: &'db dyn Db,
+                callable: CallableType<'db>,
+            ) -> bool {
+                callable.is_function_like(db)
+                    && callable.signatures(db).iter().all(|signature| {
+                        signature
+                            .parameters()
+                            .iter()
+                            .all(|parameter| parameter.inferred_annotation)
+                    })
             }
 
             fn find_untyped_callee<'db>(
                 db: &'db dyn Db,
                 env: &ProgramEnvironment<'db>,
                 ty: Type<'db>,
-            ) -> Option<(FunctionType<'db>, UntypedCalleeKind<'db>)> {
+            ) -> Option<(Option<FunctionType<'db>>, UntypedCalleeKind<'db>)> {
                 match ty {
                     Type::FunctionLiteral(function) => function
                         .is_untyped(db)
-                        .then_some((function, UntypedCalleeKind::Function)),
+                        .then_some((Some(function), UntypedCalleeKind::Function)),
                     Type::BoundMethod(bound_method) => bound_method
                         .function(db)
                         .filter(|function| function.is_untyped(db))
-                        .map(|function| (function, UntypedCalleeKind::Method)),
+                        .map(|function| (Some(function), UntypedCalleeKind::Method)),
+                    Type::Callable(callable) if is_untyped_function_like_callable(db, callable) => {
+                        Some((None, UntypedCalleeKind::Anonymous))
+                    }
                     Type::ClassLiteral(class) => {
                         find_untyped_constructor(db, env, ClassType::NonGeneric(class))
                     }
@@ -10646,7 +10664,10 @@ impl<'db, 'ast> TypeInferenceBuilder<'db, 'ast> {
                             .and_then(Type::as_function_literal)
                             .filter(|function| function.is_untyped(db))
                             .map(|function| {
-                                (function, UntypedCalleeKind::CallableInstance(class_ty))
+                                (
+                                    Some(function),
+                                    UntypedCalleeKind::CallableInstance(class_ty),
+                                )
                             })
                     }
                     Type::Union(union) => union

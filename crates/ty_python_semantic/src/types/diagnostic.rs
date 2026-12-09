@@ -3027,12 +3027,14 @@ pub(super) enum UntypedCalleeKind<'db> {
     Method,
     Constructor(ClassType<'db>),
     CallableInstance(ClassType<'db>),
+    /// An anonymous callable such as a lambda, represented as a function-like `Callable` type.
+    Anonymous,
 }
 
 pub(super) fn report_untyped_call<'db>(
     context: &InferContext<'db, '_>,
     call_expression: &ast::ExprCall,
-    untyped_function: FunctionType<'db>,
+    untyped_function: Option<FunctionType<'db>>,
     kind: UntypedCalleeKind<'db>,
 ) {
     let Some(builder) = context.report_lint(&UNTYPED_CALL, call_expression) else {
@@ -3040,30 +3042,48 @@ pub(super) fn report_untyped_call<'db>(
     };
 
     let db = context.db();
-    let name = untyped_function.name(db);
-    let mut diagnostic = match kind {
-        UntypedCalleeKind::Function => {
+    let mut diagnostic = match (kind, untyped_function) {
+        (UntypedCalleeKind::Anonymous, _) => builder.into_diagnostic("Call to untyped function"),
+        (UntypedCalleeKind::Function, Some(function)) => {
+            let name = function.name(db);
             builder.into_diagnostic(format_args!("Call to untyped function `{name}`"))
         }
-        UntypedCalleeKind::Method => {
+        (UntypedCalleeKind::Method, Some(function)) => {
+            let name = function.name(db);
             builder.into_diagnostic(format_args!("Call to untyped method `{name}`"))
         }
-        UntypedCalleeKind::Constructor(class) => builder.into_diagnostic(format_args!(
-            "Call to untyped constructor `{}.{name}`",
-            class.name(db),
-        )),
-        UntypedCalleeKind::CallableInstance(class) => builder.into_diagnostic(format_args!(
-            "Call to untyped method `{}.{name}`",
-            class.name(db),
-        )),
+        (UntypedCalleeKind::Constructor(class), Some(function)) => {
+            let name = function.name(db);
+            builder.into_diagnostic(format_args!(
+                "Call to untyped constructor `{}.{name}`",
+                class.name(db),
+            ))
+        }
+        (UntypedCalleeKind::CallableInstance(class), Some(function)) => {
+            let name = function.name(db);
+            builder.into_diagnostic(format_args!(
+                "Call to untyped method `{}.{name}`",
+                class.name(db),
+            ))
+        }
+        (_, None) => builder.into_diagnostic("Call to untyped function"),
     };
 
-    let definition = untyped_function.definition(db);
-    let definition_module = parsed_module(db, definition.python_file(db)).load(db);
-    let span = definition.focus_range(db, &definition_module);
-    diagnostic.annotate(Annotation::secondary(span.into()).message(format_args!(
-        "`{name}` defined here without type annotations"
-    )));
+    if let Some(function) = untyped_function {
+        let name = function.name(db);
+        let definition = function.definition(db);
+        let definition_module = parsed_module(db, definition.python_file(db)).load(db);
+        let span = definition.focus_range(db, &definition_module);
+        diagnostic.annotate(Annotation::secondary(span.into()).message(format_args!(
+            "`{name}` defined here without type annotations"
+        )));
+    } else {
+        diagnostic.annotate(
+            context
+                .secondary(&*call_expression.func)
+                .message("Untyped callable"),
+        );
+    }
 }
 
 pub(super) fn report_dynamic_function_decorator_return<'db>(

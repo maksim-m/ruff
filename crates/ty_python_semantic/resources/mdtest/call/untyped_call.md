@@ -216,6 +216,36 @@ def call_union(flag: bool) -> None:
     fn(1)  # error: [untyped-call] "Call to untyped function `untyped`"
 ```
 
+## Lambdas and function-like callables
+
+Unannotated lambdas are flagged. Contextual typing from a `Callable` annotation makes the
+lambda typed. Explicit `Callable[..., ...]` parameters are not treated as untyped callees.
+
+```toml
+[environment]
+python-version = "3.12"
+
+[rules]
+untyped-call = "error"
+```
+
+```py
+from collections.abc import Callable
+from typing import Any
+
+def call_untyped_lambda() -> None:
+    fn = lambda x: x
+    fn(1)  # error: [untyped-call] "Call to untyped function"
+    (lambda y: y)(1)  # error: [untyped-call] "Call to untyped function"
+
+def call_typed_lambda() -> None:
+    fn: Callable[[int], int] = lambda x: x
+    fn(1)
+
+def call_callable_parameter(fn: Callable[..., Any]) -> None:
+    fn(1)
+```
+
 ## Cross-module untyped calls
 
 ```toml
