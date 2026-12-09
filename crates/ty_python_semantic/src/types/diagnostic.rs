@@ -34,9 +34,9 @@ use crate::types::tuple::TupleSpec;
 use crate::types::typevar::TypeVarInstance;
 use crate::types::unpacker::{starred_assignment_values, unpacked_assignment_value};
 use crate::types::{
-    BoundTypeVarInstance, ClassType, DynamicType, ErrorContextTree, LintDiagnosticGuard,
-    SpecialFormType, SubclassOfInner, Type, TypeContext, TypeVarVariance, binding_type,
-    protocol_class::ProtocolClass,
+    BoundTypeVarInstance, CallableType, ClassType, DynamicType, ErrorContextTree,
+    LintDiagnosticGuard, SpecialFormType, SubclassOfInner, Type, TypeContext, TypeVarVariance,
+    binding_type, protocol_class::ProtocolClass,
 };
 use crate::types::{KnownInstanceType, MemberLookupPolicy, TypeVarKind, TypedDictType, UnionType};
 use crate::{
@@ -3031,6 +3031,133 @@ pub(super) enum UntypedCalleeKind<'db> {
     Anonymous,
 }
 
+/// Returns the untyped callee for `ty`, when calling it should be reported by `untyped-call`.
+pub(super) fn find_untyped_callee<'db>(
+    db: &'db dyn crate::Db,
+    env: &ProgramEnvironment<'db>,
+    ty: Type<'db>,
+) -> Option<(Option<FunctionType<'db>>, UntypedCalleeKind<'db>)> {
+    match ty {
+        Type::FunctionLiteral(function) => function
+            .is_untyped(db)
+            .then_some((Some(function), UntypedCalleeKind::Function)),
+        Type::BoundMethod(bound_method) => {
+            let func = bound_method.func(db);
+            if let Some(function) = func
+                .as_function_literal()
+                .filter(|function| function.is_untyped(db))
+            {
+                Some((Some(function), UntypedCalleeKind::Method))
+            } else if let Type::Callable(callable) = func {
+                // A lambda assigned as a method is bound as a callable, not a
+                // function definition. `function()` is `None` in that case.
+                function_like_untyped_callee(db, callable)
+            } else {
+                None
+            }
+        }
+        Type::Callable(callable) => function_like_untyped_callee(db, callable),
+        Type::ClassLiteral(class) => {
+            find_untyped_constructor(db, env, ClassType::NonGeneric(class))
+        }
+        Type::GenericAlias(generic) => {
+            find_untyped_constructor(db, env, ClassType::Generic(generic))
+        }
+        Type::SubclassOf(subclass) => subclass
+            .subclass_of()
+            .into_class(db, env)
+            .and_then(|class_ty| find_untyped_constructor(db, env, class_ty)),
+        Type::NominalInstance(instance) => {
+            let class_ty = instance.class(db, env);
+            class_ty
+                .class_member(db, env, "__call__", MemberLookupPolicy::default())
+                .place
+                .ignore_possibly_undefined()
+                .and_then(Type::as_function_literal)
+                .filter(|function| function.is_untyped(db))
+                .map(|function| {
+                    (
+                        Some(function),
+                        UntypedCalleeKind::CallableInstance(class_ty),
+                    )
+                })
+        }
+        Type::Union(union) => union
+            .elements(db)
+            .iter()
+            .find_map(|&elem| find_untyped_callee(db, env, elem)),
+        Type::Intersection(intersection) => intersection
+            .positive(db)
+            .iter()
+            .find_map(|&elem| find_untyped_callee(db, env, elem)),
+        _ => None,
+    }
+}
+
+/// Prefer a class-defined `__init__` over `__new__`, matching mypy and constructor binding.
+/// Looking up with `MRO_NO_OBJECT_FALLBACK` skips inherited `object.__init__` / `object.__new__`.
+fn find_untyped_constructor<'db>(
+    db: &'db dyn crate::Db,
+    env: &ProgramEnvironment<'db>,
+    class_ty: ClassType<'db>,
+) -> Option<(Option<FunctionType<'db>>, UntypedCalleeKind<'db>)> {
+    let lookup = |dunder: &'static str| {
+        class_ty
+            .class_member(db, env, dunder, MemberLookupPolicy::MRO_NO_OBJECT_FALLBACK)
+            .place
+            .ignore_possibly_undefined()
+            .and_then(Type::as_function_literal)
+    };
+
+    if let Some(init) = lookup("__init__") {
+        return init
+            .is_untyped(db)
+            .then_some((Some(init), UntypedCalleeKind::Constructor(class_ty)));
+    }
+
+    // Only consult `__new__` when `__init__` is the inherited `object.__init__`.
+    lookup("__new__")
+        .filter(|function| function.is_untyped(db))
+        .map(|function| (Some(function), UntypedCalleeKind::Constructor(class_ty)))
+}
+
+/// A function-like callable is untyped when it is an unannotated lambda, or when it is
+/// still a function definition with no parameter or return annotations.
+///
+/// Storing a function on a class or in a list can erase its `FunctionLiteral` identity
+/// and leave a function-like `Callable`. That callable still carries the original
+/// definition, so return-only annotations are recovered from `FunctionType::is_untyped`
+/// instead of from parameter annotations alone.
+fn function_like_untyped_callee<'db>(
+    db: &'db dyn crate::Db,
+    callable: CallableType<'db>,
+) -> Option<(Option<FunctionType<'db>>, UntypedCalleeKind<'db>)> {
+    if !callable.is_function_like(db) {
+        return None;
+    }
+
+    for signature in callable.signatures(db) {
+        let Some(definition) = signature.definition() else {
+            continue;
+        };
+        return match binding_type(db, definition) {
+            Type::FunctionLiteral(function) if function.is_untyped(db) => {
+                Some((Some(function), UntypedCalleeKind::Function))
+            }
+            _ => None,
+        };
+    }
+
+    let untyped_lambda = callable.signatures(db).iter().all(|signature| {
+        !signature.is_contextually_typed()
+            && signature
+                .parameters()
+                .iter()
+                .all(|parameter| parameter.inferred_annotation)
+    });
+    untyped_lambda.then_some((None, UntypedCalleeKind::Anonymous))
+}
+
 pub(super) fn report_untyped_call<'db>(
     context: &InferContext<'db, '_>,
     call_expression: &ast::ExprCall,
@@ -3050,7 +3177,12 @@ pub(super) fn report_untyped_call<'db>(
         }
         (UntypedCalleeKind::Method, Some(function)) => {
             let name = function.name(db);
-            builder.into_diagnostic(format_args!("Call to untyped method `{name}`"))
+            match defining_class_name(db, function) {
+                Some(owner) => {
+                    builder.into_diagnostic(format_args!("Call to untyped method `{owner}.{name}`"))
+                }
+                None => builder.into_diagnostic(format_args!("Call to untyped method `{name}`")),
+            }
         }
         (UntypedCalleeKind::Constructor(class), Some(function)) => {
             let name = function.name(db);
@@ -3082,10 +3214,10 @@ pub(super) fn report_untyped_call<'db>(
     }
 }
 
-/// Class that defines `function`, when it is a method.
+/// Class that defines `function`, when it is a method or constructor.
 ///
-/// Inherited `__init__` and `__call__` are found on the subclass, but the diagnostic should name
-/// the class that actually contains the untyped definition.
+/// Inherited methods are found through the subclass, but the diagnostic should name the class
+/// that actually contains the untyped definition.
 fn defining_class_name<'db>(
     db: &'db dyn crate::Db,
     function: FunctionType<'db>,

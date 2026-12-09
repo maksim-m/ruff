@@ -135,11 +135,11 @@ class TypedCallable:
         return x
 
 u = UntypedInit(1)  # error: [untyped-call] "Call to untyped constructor `UntypedInit.__init__`"
-u.untyped_method(2)  # error: [untyped-call] "Call to untyped method `untyped_method`"
+u.untyped_method(2)  # error: [untyped-call] "Call to untyped method `UntypedInit.untyped_method`"
 u.typed_method(2)
 UntypedInit.untyped_static(1)  # error: [untyped-call] "Call to untyped function `untyped_static`"
 UntypedInit.typed_static(1)
-UntypedInit.untyped_classmethod(1)  # error: [untyped-call] "Call to untyped method `untyped_classmethod`"
+UntypedInit.untyped_classmethod(1)  # error: [untyped-call] "Call to untyped method `UntypedInit.untyped_classmethod`"
 UntypedInit.typed_classmethod(1)
 
 def instantiate_subclass(cls: type[UntypedInit]) -> UntypedInit:
@@ -168,6 +168,15 @@ ChildCall()(1)  # error: [untyped-call] "Call to untyped method `BaseCall.__call
 
 uc = UntypedCallable()
 uc(1)  # error: [untyped-call] "Call to untyped method `UntypedCallable.__call__`"
+
+class BaseMethod:
+    def untyped_method(self, x):
+        return x
+
+class ChildMethod(BaseMethod):
+    pass
+
+ChildMethod().untyped_method(1)  # error: [untyped-call] "Call to untyped method `BaseMethod.untyped_method`"
 
 tc = TypedCallable()
 tc(1)
