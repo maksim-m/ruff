@@ -9754,9 +9754,13 @@ impl<'db, 'ast> TypeInferenceBuilder<'db, 'ast> {
         self.extend_scope(inference);
 
         let return_ty = inference.expression_type(lambda_expression.body.as_ref());
+        let mut signature = Signature::new(parameters, return_ty);
+        if callable_tcx.is_some() {
+            signature = signature.with_contextual_types();
+        }
         Type::Callable(CallableType::new(
             self.db(),
-            CallableSignature::single(Signature::new(parameters, return_ty)),
+            CallableSignature::single(signature),
             CallableTypeKind::FunctionLike,
         ))
     }
@@ -10615,17 +10619,19 @@ impl<'db, 'ast> TypeInferenceBuilder<'db, 'ast> {
             }
 
             /// Returns `true` for function-like callables whose parameters were never annotated,
-            /// such as lambdas without a contextual `Callable` type.
+            /// such as lambdas without a contextual `Callable` type. A zero-parameter lambda is
+            /// untyped only when no callable type context supplied the signature.
             fn is_untyped_function_like_callable<'db>(
                 db: &'db dyn Db,
                 callable: CallableType<'db>,
             ) -> bool {
                 callable.is_function_like(db)
                     && callable.signatures(db).iter().all(|signature| {
-                        signature
-                            .parameters()
-                            .iter()
-                            .all(|parameter| parameter.inferred_annotation)
+                        !signature.is_contextually_typed()
+                            && signature
+                                .parameters()
+                                .iter()
+                                .all(|parameter| parameter.inferred_annotation)
                     })
             }
 

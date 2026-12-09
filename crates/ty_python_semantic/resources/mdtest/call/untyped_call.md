@@ -256,6 +256,14 @@ def call_typed_lambda() -> None:
     fn: Callable[[int], int] = lambda x: x
     fn(1)
 
+def call_zero_arg_typed_lambda() -> None:
+    fn: Callable[[], int] = lambda: 1
+    fn()
+
+def call_zero_arg_untyped_lambda() -> None:
+    fn = lambda: 1
+    fn()  # error: [untyped-call] "Call to untyped function"
+
 def call_callable_parameter(fn: Callable[..., Any]) -> None:
     fn(1)
 ```

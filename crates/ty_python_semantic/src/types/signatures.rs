@@ -361,6 +361,7 @@ impl<'db> CallableSignature<'db> {
                             self_signature.source_overload_index_raw(),
                             self_signature.map_receiver_constraints(db, type_mapping, tcx, visitor),
                             self_signature.is_paramspec_value(),
+                            self_signature.is_contextually_typed(),
                         ),
                         parameters,
                         return_ty: if self_signature.is_paramspec_value() {
@@ -404,6 +405,8 @@ impl<'db> CallableSignature<'db> {
                                     )
                                 },
                                 self_signature.is_paramspec_value(),
+                                signature.is_contextually_typed()
+                                    || self_signature.is_contextually_typed(),
                             ),
                             parameters: signature.parameters().with_prefix(
                                 prefix_parameters.iter().map(|param| {
@@ -713,6 +716,12 @@ struct SignatureExtras<'db> {
     /// callers should instead _ignore_ the `return_ty` field of a `paramspec_value` — for
     /// instance, when visiting, mapping, or comparing types.
     is_paramspec_value: bool,
+
+    /// Whether this signature's parameters were supplied by an explicit callable type context.
+    ///
+    /// A lambda checked against `Callable[[], int]` has no parameters to mark as annotated, so it
+    /// would otherwise look identical to an unannotated `lambda: ...`.
+    contextually_typed: bool,
 }
 
 impl<'db> SignatureExtras<'db> {
@@ -720,13 +729,18 @@ impl<'db> SignatureExtras<'db> {
         source_overload_index: Option<NonZeroU32>,
         receiver_constraints: Option<ReceiverConstraints<'db>>,
         is_paramspec_value: bool,
+        contextually_typed: bool,
     ) -> Option<Box<Self>> {
-        (source_overload_index.is_some() || receiver_constraints.is_some() || is_paramspec_value)
+        (source_overload_index.is_some()
+            || receiver_constraints.is_some()
+            || is_paramspec_value
+            || contextually_typed)
             .then(|| {
                 Box::new(Self {
                     source_overload_index,
                     receiver_constraints,
                     is_paramspec_value,
+                    contextually_typed,
                 })
             })
     }
@@ -1006,7 +1020,7 @@ impl<'db> Signature<'db> {
         if let Some(extras) = self.extras.as_mut() {
             extras.is_paramspec_value = true;
         } else {
-            self.extras = SignatureExtras::new(None, None, true);
+            self.extras = SignatureExtras::new(None, None, true, self.is_contextually_typed());
         }
         self
     }
@@ -1015,6 +1029,23 @@ impl<'db> Signature<'db> {
         self.extras
             .as_ref()
             .is_some_and(|extras| extras.is_paramspec_value)
+    }
+
+    /// Returns `true` when this signature was checked against an explicit callable type.
+    pub(crate) fn is_contextually_typed(&self) -> bool {
+        self.extras
+            .as_ref()
+            .is_some_and(|extras| extras.contextually_typed)
+    }
+
+    /// Mark a lambda signature whose parameters came from a callable type context.
+    pub(crate) fn with_contextual_types(mut self) -> Self {
+        if let Some(extras) = self.extras.as_mut() {
+            extras.contextually_typed = true;
+        } else {
+            self.extras = SignatureExtras::new(None, None, false, true);
+        }
+        self
     }
 
     /// A captured parameter list refers to typevars owned by the surrounding call inference.
@@ -1270,6 +1301,7 @@ impl<'db> Signature<'db> {
                 self.source_overload_index_raw(),
                 self.map_receiver_constraints(db, type_mapping, tcx, visitor),
                 self.is_paramspec_value(),
+                self.is_contextually_typed(),
             ),
             parameters: self
                 .parameters
@@ -1688,6 +1720,7 @@ impl<'db> Signature<'db> {
                 self.source_overload_index_raw(),
                 receiver_constraints,
                 self.is_paramspec_value(),
+                self.is_contextually_typed(),
             ),
             parameters,
             return_ty,
@@ -2115,6 +2148,7 @@ impl<'db> Signature<'db> {
                     self.source_overload_index_raw(),
                     receiver_constraints,
                     self.is_paramspec_value(),
+                    self.is_contextually_typed(),
                 ),
                 ..self.clone()
             };
@@ -2139,6 +2173,7 @@ impl<'db> Signature<'db> {
                 self.source_overload_index_raw(),
                 receiver_constraints,
                 self.is_paramspec_value(),
+                self.is_contextually_typed(),
             ),
             parameters,
             return_ty,
@@ -2508,11 +2543,12 @@ impl<'db> Signature<'db> {
             if index.is_none()
                 && extras.receiver_constraints.is_none()
                 && !extras.is_paramspec_value
+                && !extras.contextually_typed
             {
                 self.extras = None;
             }
         } else {
-            self.extras = SignatureExtras::new(index, None, false);
+            self.extras = SignatureExtras::new(index, None, false, false);
         }
     }
 
