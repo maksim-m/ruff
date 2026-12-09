@@ -8988,8 +8988,19 @@ function boundaries, similar to mypy's `disallow_untyped_calls` (`no-untyped-cal
 
 Unlike mypy, this rule flags untyped calls uniformly regardless of whether the caller is
 annotated, and only checks explicit call expressions (not implicit dunder calls or decorators).
-Calls to values explicitly annotated as `Any` are allowed. Untyped lambdas (and other
-function-like callables without parameter annotations) are also flagged.
+Calls to values explicitly annotated as `Any` are allowed.
+
+A callable is untyped only when it is a function definition or an unannotated lambda with no
+parameter or return annotations. One annotated parameter or an annotated return type is enough
+for the callee to count as typed. The check covers:
+
+- functions and unannotated lambdas
+- methods defined with `def`, including `@staticmethod` and `@classmethod`
+- constructors whose `__init__` or `__new__` is an unannotated `def` on the defining class
+- instances whose `__call__` is an unannotated `def`
+
+Calls through a protocol, and `__call__` values that are not function definitions (for example a
+lambda assigned as a class attribute), are not reported.
 
 **Examples**
 

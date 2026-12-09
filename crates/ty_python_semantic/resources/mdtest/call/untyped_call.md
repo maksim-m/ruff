@@ -44,6 +44,9 @@ def untyped_no_args():
 def typed_param(x: int):
     return x
 
+def partially_annotated(x: int, y):
+    return y
+
 def typed_return_annotated() -> int:
     return 1
 
@@ -54,6 +57,7 @@ def typed_any(x: Any) -> Any:
 untyped_with_arg(1)
 untyped_no_args()  # error: [untyped-call] "Call to untyped function `untyped_no_args`"
 typed_param(1)
+partially_annotated(1, 2)  # ok: any annotation makes the callee typed
 typed_return_annotated()
 typed_any(1)
 
@@ -67,9 +71,9 @@ def call_from_untyped():
 
 ```snapshot
 error[untyped-call]: Call to untyped function `untyped_with_arg`
-  --> src/mdtest_snippet.py:19:1
+  --> src/mdtest_snippet.py:22:1
    |
-19 | untyped_with_arg(1)
+22 | untyped_with_arg(1)
    | ^^^^^^^^^^^^^^^^^^^
    |
   ::: src/mdtest_snippet.py:3:5
@@ -284,6 +288,35 @@ def call_zero_arg_untyped_lambda() -> None:
 
 def call_callable_parameter(fn: Callable[..., Any]) -> None:
     fn(1)
+```
+
+## Out of scope
+
+Protocol callables and `__call__` values that are not function definitions are not checked.
+An instance method defined with `def __call__` is still reported.
+
+```toml
+[environment]
+python-version = "3.12"
+
+[rules]
+untyped-call = "error"
+```
+
+```py
+from typing import Protocol
+
+class CallableProto(Protocol):
+    def __call__(self, x):
+        return x
+
+def call_protocol(p: CallableProto) -> None:
+    p(1)  # ok: protocol `__call__` is not checked
+
+class LambdaCall:
+    __call__ = lambda self, x: x
+
+LambdaCall()(1)  # ok: assigned `__call__` is not a function definition
 ```
 
 ## Cross-module untyped calls
