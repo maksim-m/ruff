@@ -144,6 +144,24 @@ def instantiate_subclass(cls: type[UntypedInit]) -> UntypedInit:
 t = TypedInit(1)
 n = NoInit()
 
+class Base:
+    def __init__(self, x):
+        self.x = x
+
+class Child(Base):
+    pass
+
+Child(1)  # error: [untyped-call] "Call to untyped constructor `Base.__init__`"
+
+class BaseCall:
+    def __call__(self, x):
+        return x
+
+class ChildCall(BaseCall):
+    pass
+
+ChildCall()(1)  # error: [untyped-call] "Call to untyped method `BaseCall.__call__`"
+
 uc = UntypedCallable()
 uc(1)  # error: [untyped-call] "Call to untyped method `UntypedCallable.__call__`"
 

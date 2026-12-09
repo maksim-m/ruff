@@ -22,7 +22,7 @@ use crate::types::class::{
     CodeGeneratorKind, DisjointBase, DisjointBaseKind, ExpandedClassBaseEntry, MethodDecorator,
 };
 use crate::types::function::{FunctionDecorators, FunctionType, KnownFunction, OverloadLiteral};
-use crate::types::infer::UnsupportedComparisonError;
+use crate::types::infer::{UnsupportedComparisonError, nearest_enclosing_class};
 use crate::types::overrides::{MethodKind, MethodOverrideViolation};
 use crate::types::protocol_class::ProtocolMember;
 use crate::types::special_form::TypeQualifier;
@@ -62,7 +62,7 @@ use ty_module_resolver::{
 };
 use ty_python_core::definition::{Definition, DefinitionKind, ParameterDefinitionNodeKind};
 use ty_python_core::place::{PlaceTable, ScopedPlaceId};
-use ty_python_core::{ProgramFile, global_scope, place_table, use_def_map};
+use ty_python_core::{ProgramFile, global_scope, place_table, semantic_index, use_def_map};
 
 const RUNTIME_CHECKABLE_DOCS_URL: &str =
     "https://docs.python.org/3/library/typing.html#typing.runtime_checkable";
@@ -3054,17 +3054,13 @@ pub(super) fn report_untyped_call<'db>(
         }
         (UntypedCalleeKind::Constructor(class), Some(function)) => {
             let name = function.name(db);
-            builder.into_diagnostic(format_args!(
-                "Call to untyped constructor `{}.{name}`",
-                class.name(db),
-            ))
+            let owner = defining_class_name(db, function).unwrap_or_else(|| class.name(db));
+            builder.into_diagnostic(format_args!("Call to untyped constructor `{owner}.{name}`"))
         }
         (UntypedCalleeKind::CallableInstance(class), Some(function)) => {
             let name = function.name(db);
-            builder.into_diagnostic(format_args!(
-                "Call to untyped method `{}.{name}`",
-                class.name(db),
-            ))
+            let owner = defining_class_name(db, function).unwrap_or_else(|| class.name(db));
+            builder.into_diagnostic(format_args!("Call to untyped method `{owner}.{name}`"))
         }
         (_, None) => builder.into_diagnostic("Call to untyped function"),
     };
@@ -3084,6 +3080,20 @@ pub(super) fn report_untyped_call<'db>(
                 .message("Untyped callable"),
         );
     }
+}
+
+/// Class that defines `function`, when it is a method.
+///
+/// Inherited `__init__` and `__call__` are found on the subclass, but the diagnostic should name
+/// the class that actually contains the untyped definition.
+fn defining_class_name<'db>(
+    db: &'db dyn crate::Db,
+    function: FunctionType<'db>,
+) -> Option<&'db ast::name::Name> {
+    let scope = function.definition(db).scope(db);
+    let index = semantic_index(db, scope.program_file(db));
+    let class = nearest_enclosing_class(db, index, scope)?;
+    Some(ClassLiteral::Static(class).name(db))
 }
 
 pub(super) fn report_dynamic_function_decorator_return<'db>(
